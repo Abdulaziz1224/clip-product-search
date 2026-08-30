@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+images/
+*.npy
+*.csv
+*.json
+data/

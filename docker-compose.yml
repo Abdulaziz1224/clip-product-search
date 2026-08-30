@@ -1,0 +1,31 @@
+# Uzum product-photo → SKU search
+#
+#   cd ~/Desktop/uzum_28857
+#   docker compose up -d --build      # build (first time) + start  →  http://localhost:8000
+#   docker compose logs -f            # watch it
+#   docker compose ps                 # is it up?
+#   docker compose down               # stop & remove
+#   docker compose restart            # restart
+#
+# One-off jobs (don't need the server running):
+#   docker compose run --rm uzum-search embed            # rebuild the index after a catalog refresh
+#   docker compose exec uzum-search curl -X POST localhost:8000/reload   # then tell the live server to reload
+#   docker compose run --rm -v "$HOME/Desktop/uzum search:/q" uzum-search search /q   # CLI search a folder
+#
+# The catalog (images/ + the .npy/.json/.csv index) is mounted from this folder at /data, so refreshing
+# the catalog never needs an image rebuild. The image itself only carries the code + the SigLIP model.
+
+services:
+  uzum-search:
+    build: .
+    image: uzum-photo-search:latest
+    container_name: uzum-search
+    ports:
+      - "9000:8000"          # host:container — open http://localhost:9000  (container always listens on 8000 internally)
+    volumes:
+      - .:/data              # this folder = the catalog data dir inside the container
+    environment:
+      DEVICE: cpu            # no GPU in Docker; this SigLIP also crashes on Apple MPS
+      TOPN: "8"
+      PORT: "8000"
+    restart: unless-stopped
