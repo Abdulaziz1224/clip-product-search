@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""HTTP API + tiny web UI for the Uzum product-photo → SKU matcher.
+"""HTTP API + tiny web UI for the product-photo → SKU matcher.
 
-Run locally:   .venv/bin/python -m uvicorn server:app --reload --port 8000
-In Docker:     entrypoint  serve   (see Dockerfile / DOCKER.md)
+Run locally:   DATA_DIR=./data .venv/bin/python server.py
+In Docker:     docker compose up -d --build
 
 Env:
-    DATA_DIR=/data   folder holding uzum_embeddings.npy, uzum_index_meta.json, images/
+    DATA_DIR=./data  folder holding embeddings.npy, index_meta.json, images/
     DEVICE=cpu       keep cpu (no GPU in Docker; MPS crashes on SigLIP anyway)
     TOPN=8           default number of candidates
     PORT=8000
@@ -15,7 +15,7 @@ Endpoints:
     POST /search      multipart 'file' (+ optional 'topn', 'per_product') -> JSON results
     POST /reload      reload the index from disk (after re-running embed_index.py)
     GET  /healthz     {"ok": true, ...}
-    GET  /images/...  the Uzum catalog images (static)
+    GET  /images/...  the catalog images (static)
 """
 import os, io, json, time
 import numpy as np, torch, open_clip
@@ -28,8 +28,8 @@ from fastapi.staticfiles import StaticFiles
 DATA_DIR = os.environ.get("DATA_DIR", os.path.dirname(os.path.abspath(__file__)))
 DEVICE   = os.environ.get("DEVICE", "cpu")
 TOPN_DEF = int(os.environ.get("TOPN", "8"))
-EMB_PATH = os.path.join(DATA_DIR, "uzum_embeddings.npy")
-IDX_PATH = os.path.join(DATA_DIR, "uzum_index_meta.json")
+EMB_PATH = os.path.join(DATA_DIR, "embeddings.npy")
+IDX_PATH = os.path.join(DATA_DIR, "index_meta.json")
 IMG_DIR  = os.path.join(DATA_DIR, "images")
 
 print(f"[server] DATA_DIR={DATA_DIR} DEVICE={DEVICE}", flush=True)
@@ -92,7 +92,7 @@ def do_search(data: bytes, topn: int, per_product: bool):
             break
     return out
 
-app = FastAPI(title="Uzum photo→SKU search")
+app = FastAPI(title="Photo → SKU search")
 if os.path.isdir(IMG_DIR):
     app.mount("/images", StaticFiles(directory=IMG_DIR), name="images")
 
@@ -110,8 +110,8 @@ def reload_index():
     return {"ok": True, "images": len(IDX.files)}
 
 @app.post("/search")
-async def search(file: UploadFile = File(...), topn: int = Form(TOPN_DEF), per_product: int = Form(1)):
-    data = await file.read()
+def search(file: UploadFile = File(...), topn: int = Form(TOPN_DEF), per_product: int = Form(1)):
+    data = file.file.read()
     if not data:
         raise HTTPException(400, "empty upload")
     try:
@@ -124,7 +124,7 @@ async def search(file: UploadFile = File(...), topn: int = Form(TOPN_DEF), per_p
 
 @app.get("/", response_class=HTMLResponse)
 def ui():
-    return """<!doctype html><meta charset=utf-8><title>Uzum photo → SKU</title>
+    return """<!doctype html><meta charset=utf-8><title>Photo → SKU</title>
 <style>
  body{font:15px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;margin:24px;max-width:980px}
  h1{font-size:18px} #drop{border:2px dashed #aaa;border-radius:12px;padding:34px;text-align:center;color:#666;cursor:pointer}
@@ -135,7 +135,7 @@ def ui():
  code{background:#f3f4f6;padding:1px 5px;border-radius:4px} small{color:#888}
  #q{max-width:240px;max-height:240px;border:1px solid #ddd;border-radius:8px;margin:10px 0}
 </style>
-<h1>Uzum product-photo → SKU search <small>(marqo-fashionSigLIP)</small></h1>
+<h1>Product photo → SKU search <small>(marqo-fashionSigLIP)</small></h1>
 <div id=drop>Drop a product photo here, or click to pick one</div>
 <input id=f type=file accept="image/*" hidden>
 <div id=out></div>
@@ -146,25 +146,30 @@ drop.onclick=()=>f.click();
 ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over')}));
 drop.addEventListener('drop',ev=>{if(ev.dataTransfer.files[0])go(ev.dataTransfer.files[0])});
 f.onchange=()=>{if(f.files[0])go(f.files[0])};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function cls(s){return s>=0.92?'s-hi':s>=0.80?'s-mid':'s-lo'}
 async function go(file){
  out.innerHTML='<p>searching…</p>';
  const fd=new FormData();fd.append('file',file);fd.append('topn',8);
  let r;try{r=await fetch('/search',{method:'POST',body:fd});}catch(e){out.innerHTML='<p style=color:red>'+e+'</p>';return}
- if(!r.ok){out.innerHTML='<p style=color:red>'+r.status+' '+(await r.text())+'</p>';return}
+ if(!r.ok){out.innerHTML='<p style=color:red>'+r.status+' '+esc(await r.text())+'</p>';return}
  const d=await r.json();
  const url=URL.createObjectURL(file);
- let h='<img id=q src="'+url+'"><p><b>'+d.count+'</b> candidates for <code>'+(d.query||'image')+'</code>'
+ let h='<img id=q src="'+url+'"><p><b>'+d.count+'</b> candidates for <code>'+esc(d.query||'image')+'</code>'
    +' &nbsp;<small>≥0.92 ≈ same product · 0.80–0.92 = check it · &lt;0.80 = different</small></p>';
  for(const x of d.results){
   const sku=x.skuId||(x.skuIds||[]).slice(0,4).join(', ')||'';
   const title=x.skuFullTitle||(x.skuFullTitles||[]).slice(0,2).join('; ')||x.title||'';
-  h+='<div class=row><img src="'+x.image_url+'" loading=lazy>'
+  h+='<div class=row><img src="'+esc(x.image_url)+'" loading=lazy>'
    +'<div><div><span class="score '+cls(x.score)+'">'+x.score.toFixed(3)+'</span> &nbsp;#'+x.rank+'</div>'
-   +'<div>productId <code>'+x.productId+'</code>'+(sku?' &nbsp; skuId <code>'+sku+'</code>':'')+'</div>'
-   +'<div><small>'+(x.category||'')+(x.barcode?' · barcode '+x.barcode:'')+(x.price?' · '+x.price:'')+(x.status?' · '+x.status:'')+'</small></div>'
-   +'<div>'+title+'</div></div></div>';
+   +'<div>productId <code>'+esc(x.productId)+'</code>'+(sku?' &nbsp; skuId <code>'+esc(sku)+'</code>':'')+'</div>'
+   +'<div><small>'+esc((x.category||'')+(x.barcode?' · barcode '+x.barcode:'')+(x.price?' · '+x.price:'')+(x.status?' · '+x.status:''))+'</small></div>'
+   +'<div>'+esc(title)+'</div></div></div>';
  }
  out.innerHTML=h;
 }
 </script>"""
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8000")))

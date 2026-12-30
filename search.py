@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Find the closest Uzum SKU(s) for a query image (or a folder of images).
+"""Find the closest SKU(s) for a query image (or a folder of images).
 
 Usage:
-    .venv/bin/python search.py  <image-or-folder>  [<image-or-folder> ...]
+    DATA_DIR=./data .venv/bin/python search.py  <image-or-folder>  [<image-or-folder> ...]
 
-Writes  match_results.csv  next to this script and prints a summary.
+Writes  match_results.csv  to DATA_DIR and prints a summary.
 Env vars:
     TOPN=5            how many candidates per query
-    PER_PRODUCT=1     1 = at most one hit per Uzum product; 0 = allow several
+    PER_PRODUCT=1     1 = at most one hit per product; 0 = allow several
     DEVICE=cpu        keep cpu — MPS crashes on SigLIP
 """
 import sys, os, json, csv
@@ -24,8 +24,8 @@ IMG_EXTS    = ("jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff")
 print(f"loading marqo-fashionSigLIP (device={DEVICE}) ...", file=sys.stderr)
 model, preprocess = open_clip.create_model_from_pretrained("hf-hub:Marqo/marqo-fashionSigLIP")
 model = model.to(DEVICE).eval()
-embs = np.load(os.path.join(ROOT, "uzum_embeddings.npy"))
-idx  = json.load(open(os.path.join(ROOT, "uzum_index_meta.json")))
+embs = np.load(os.path.join(ROOT, "embeddings.npy"))
+idx  = json.load(open(os.path.join(ROOT, "index_meta.json")))
 files, meta = idx["files"], idx["meta"]
 assert embs.shape[0] == len(files), "embeddings / index out of sync — rerun embed_index.py"
 

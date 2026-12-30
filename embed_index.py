@@ -13,7 +13,7 @@ model = model.to(device).eval()
 
 # ---- metadata from catalog csv ----
 prod = {}   # productId -> {title, category, skus:[(skuId, skuFullTitle)]}
-for r in csv.DictReader(open(os.path.join(ROOT, "uzum_catalog.csv"), encoding="utf-8-sig")):
+for r in csv.DictReader(open(os.path.join(ROOT, "catalog.csv"), encoding="utf-8-sig")):
     pid = r["productId"]
     d = prod.setdefault(pid, {"title": r["title"], "category": r["category"], "skus": []})
     d["skus"].append({"skuId": r["skuId"], "skuFullTitle": r["skuFullTitle"], "skuTitle": r["skuTitle"],
@@ -39,36 +39,32 @@ def meta_for(fname):
 files = sorted(os.path.basename(p) for p in glob.glob(os.path.join(IMGDIR, "*")) if not p.endswith(".json"))
 print(f"{len(files)} images to embed")
 
-embs = np.zeros((len(files), 1024), dtype=np.float32)   # fashionSigLIP dim = 1024 (ViT-B-16-SigLIP)... will resize after first batch if different
 B = 32
 t0 = time.time()
-out_dim = None
-done = 0
-i = 0
-while i < len(files):
-    chunk = files[i:i+B]
-    ims = []
-    for fn in chunk:
+kept, parts = [], []
+for i in range(0, len(files), B):
+    names, ims = [], []
+    for fn in files[i:i+B]:
         try:
             ims.append(preprocess(Image.open(os.path.join(IMGDIR, fn)).convert("RGB")))
+            names.append(fn)
         except Exception as e:
-            print("  bad image", fn, e); ims.append(torch.zeros_like(preprocess(Image.new("RGB",(224,224)))))
-    x = torch.stack(ims).to(device)
-    with torch.no_grad():
-        v = model.encode_image(x)
-        v = v / v.norm(dim=-1, keepdim=True)
-    v = v.cpu().numpy().astype(np.float32)
-    if out_dim is None:
-        out_dim = v.shape[1]
-        if out_dim != embs.shape[1]:
-            embs = np.zeros((len(files), out_dim), dtype=np.float32)
-    embs[i:i+len(chunk)] = v
-    i += len(chunk); done += len(chunk)
-    if done % 256 < B: print(f"  {done}/{len(files)}  ({time.time()-t0:.0f}s)")
+            print("  skipped bad image", fn, e)
+    if ims:
+        with torch.no_grad():
+            v = model.encode_image(torch.stack(ims).to(device))
+            v = v / v.norm(dim=-1, keepdim=True)
+        parts.append(v.cpu().numpy().astype(np.float32))
+        kept += names
+    if (i // B) % 8 == 0: print(f"  {min(i+B, len(files))}/{len(files)}  ({time.time()-t0:.0f}s)")
+if not kept:
+    sys.exit(f"no readable images in {IMGDIR}")
+files, embs = kept, np.concatenate(parts)
+out_dim = embs.shape[1]
 print(f"embedded {len(files)} images, dim={out_dim}, {time.time()-t0:.0f}s")
 
-np.save(os.path.join(ROOT, "uzum_embeddings.npy"), embs)
+np.save(os.path.join(ROOT, "embeddings.npy"), embs)
 json.dump({"files": files, "dim": int(out_dim), "model": "hf-hub:Marqo/marqo-fashionSigLIP",
            "meta": {fn: meta_for(fn) for fn in files}},
-          open(os.path.join(ROOT, "uzum_index_meta.json"), "w"), ensure_ascii=False)
-print("saved uzum_embeddings.npy + uzum_index_meta.json")
+          open(os.path.join(ROOT, "index_meta.json"), "w"), ensure_ascii=False)
+print("saved embeddings.npy + index_meta.json")
